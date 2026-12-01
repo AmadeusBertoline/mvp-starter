@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MVP Starter</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 p-8">
+    <div class="max-w-4xl mx-auto bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <h1 class="text-2xl font-bold mb-2">MVP Starter</h1>
+        <p id="status" class="text-sm text-slate-500">Verificando conexão com API...</p>
+    </div>
+
+    <script>
+        fetch('/api/health')
+            .then(res => res.json())
+            .then(data => {
+                const el = document.getElementById('status');
+                el.textContent = `${data.status}: ${data.message}`;
+                el.className = "text-sm font-medium text-emerald-600";
+            })
+            .catch(() => {
+                const el = document.getElementById('status');
+                el.textContent = "Erro ao conectar com o backend.";
+                el.className = "text-sm font-medium text-red-600";
+            });
+    </script>
+</body>
+</html>

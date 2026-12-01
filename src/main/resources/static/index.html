@@ -3,28 +3,542 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MVP Starter</title>
+    <title>Cartões Corporativos</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .spinner { width: 1rem; height: 1rem; border: 2px solid currentColor; border-right-color: transparent;
+                   border-radius: 9999px; display: inline-block; animation: spin .7s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .toast-enter { animation: toastIn .2s ease-out; }
+        @keyframes toastIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+        .shake { animation: shake .35s ease-in-out; }
+        @keyframes shake { 0%,100% { transform: none; } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+    </style>
 </head>
-<body class="bg-slate-50 text-slate-800 p-8">
-    <div class="max-w-4xl mx-auto bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-        <h1 class="text-2xl font-bold mb-2">MVP Starter</h1>
-        <p id="status" class="text-sm text-slate-500">Verificando conexão com API...</p>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+<!-- Toasts -->
+<div id="toasts" class="fixed top-4 right-4 left-4 sm:left-auto z-50 flex flex-col gap-2 sm:w-96" aria-live="polite"></div>
+
+<header class="bg-white border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h1 class="text-xl font-bold tracking-tight">Cartões Corporativos</h1>
+            <p class="text-sm text-slate-500">Limites mensais, compras e extrato dos cartões virtuais</p>
+        </div>
+        <button id="refreshBtn" type="button"
+                class="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-50">
+            <span id="refreshIcon">↻</span> Atualizar
+        </button>
+    </div>
+</header>
+
+<main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- Resumo -->
+    <section id="summary" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></section>
+
+    <!-- Erro global de carregamento -->
+    <div id="loadError" class="hidden rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 flex items-start justify-between gap-4">
+        <div>
+            <p class="font-semibold">Não foi possível carregar os dados.</p>
+            <p id="loadErrorMsg" class="mt-1"></p>
+        </div>
+        <button type="button" onclick="loadAll()" class="shrink-0 rounded-lg bg-red-600 px-3 py-1.5 text-white font-medium hover:bg-red-700">Tentar de novo</button>
     </div>
 
-    <script>
-        fetch('/api/health')
-            .then(res => res.json())
-            .then(data => {
-                const el = document.getElementById('status');
-                el.textContent = `${data.status}: ${data.message}`;
-                el.className = "text-sm font-medium text-emerald-600";
-            })
-            .catch(() => {
-                const el = document.getElementById('status');
-                el.textContent = "Erro ao conectar com o backend.";
-                el.className = "text-sm font-medium text-red-600";
-            });
-    </script>
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        <!-- Coluna principal: cartões -->
+        <section class="lg:col-span-2 space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-lg font-semibold">Cartões</h2>
+                <span id="cardCount" class="text-sm text-slate-500"></span>
+            </div>
+            <div id="cards" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        </section>
+
+        <!-- Coluna lateral: formulários -->
+        <aside class="space-y-6">
+
+            <!-- Nova compra -->
+            <form id="purchaseForm" novalidate class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+                <div>
+                    <h2 class="text-lg font-semibold">Lançar compra</h2>
+                    <p class="text-sm text-slate-500">A compra é recusada se o cartão estiver congelado ou sem limite.</p>
+                </div>
+
+                <div id="purchaseAlert" class="hidden"></div>
+
+                <div>
+                    <label for="purchaseCard" class="block text-sm font-medium mb-1">Cartão</label>
+                    <select id="purchaseCard" name="cardId" required
+                            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+                    <p id="purchaseCardHint" class="mt-1 text-xs text-slate-500"></p>
+                </div>
+                <div>
+                    <label for="purchaseAmount" class="block text-sm font-medium mb-1">Valor (R$)</label>
+                    <input id="purchaseAmount" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="0,00" required
+                           class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <p data-error-for="amount" class="hidden mt-1 text-xs text-red-600"></p>
+                </div>
+                <div>
+                    <label for="purchaseMerchant" class="block text-sm font-medium mb-1">Estabelecimento</label>
+                    <input id="purchaseMerchant" name="merchant" type="text" maxlength="120" placeholder="Ex.: Amazon Web Services" required
+                           class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <p data-error-for="merchant" class="hidden mt-1 text-xs text-red-600"></p>
+                </div>
+                <details class="text-sm">
+                    <summary class="cursor-pointer text-slate-600 select-none">Data/hora da compra (opcional)</summary>
+                    <input id="purchaseDate" name="occurredAt" type="datetime-local"
+                           class="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <p class="mt-1 text-xs text-slate-500">Se ficar em branco, usa o horário atual.</p>
+                </details>
+
+                <button type="submit" id="purchaseSubmit"
+                        class="w-full inline-flex justify-center items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
+                    Lançar compra
+                </button>
+            </form>
+
+            <!-- Novo cartão -->
+            <form id="cardForm" novalidate class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+                <h2 class="text-lg font-semibold">Novo cartão virtual</h2>
+                <div id="cardAlert" class="hidden"></div>
+                <div>
+                    <label for="holderName" class="block text-sm font-medium mb-1">Titular</label>
+                    <input id="holderName" name="holderName" type="text" maxlength="120" placeholder="Nome completo" required
+                           class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <p data-error-for="holderName" class="hidden mt-1 text-xs text-red-600"></p>
+                </div>
+                <div>
+                    <label for="department" class="block text-sm font-medium mb-1">Departamento</label>
+                    <input id="department" name="department" type="text" maxlength="80" list="departments" placeholder="Ex.: Engenharia" required
+                           class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <datalist id="departments"></datalist>
+                    <p data-error-for="department" class="hidden mt-1 text-xs text-red-600"></p>
+                </div>
+                <div>
+                    <label for="monthlyLimit" class="block text-sm font-medium mb-1">Limite mensal (R$)</label>
+                    <input id="monthlyLimit" name="monthlyLimit" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="5000,00" required
+                           class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <p data-error-for="monthlyLimit" class="hidden mt-1 text-xs text-red-600"></p>
+                </div>
+                <button type="submit" id="cardSubmit"
+                        class="w-full inline-flex justify-center items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-60">
+                    Criar cartão
+                </button>
+            </form>
+        </aside>
+    </div>
+
+    <!-- Histórico de transações -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3 p-5 border-b border-slate-200">
+            <div>
+                <h2 class="text-lg font-semibold">Transações recentes</h2>
+                <p class="text-sm text-slate-500">Somente compras aprovadas, da mais recente para a mais antiga</p>
+            </div>
+            <label class="text-sm flex items-center gap-2">
+                <span class="text-slate-600">Cartão</span>
+                <select id="txFilter" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <option value="">Todos</option>
+                </select>
+            </label>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+                <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                    <th class="px-5 py-3 font-medium">Data/hora</th>
+                    <th class="px-5 py-3 font-medium">Estabelecimento</th>
+                    <th class="px-5 py-3 font-medium">Cartão</th>
+                    <th class="px-5 py-3 font-medium hidden sm:table-cell">Departamento</th>
+                    <th class="px-5 py-3 font-medium text-right">Valor</th>
+                </tr>
+                </thead>
+                <tbody id="txBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+        </div>
+        <p id="txFooter" class="px-5 py-3 text-xs text-slate-500 border-t border-slate-100"></p>
+    </section>
+</main>
+
+<script>
+    const API = '/api/cards';
+    const TX_LIMIT = 25;
+    const state = { cards: [], transactions: [], loading: false, togglingIds: new Set() };
+
+    // ---------- Utilidades ----------
+    const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+    const dtFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' });
+    const $ = (id) => document.getElementById(id);
+    const money = (v) => brl.format(Number(v ?? 0));
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    /** Erro de API com o corpo estruturado do back-end (code, message, fieldErrors). */
+    class ApiError extends Error {
+        constructor(status, body) {
+            super(body?.message || `Erro HTTP ${status}`);
+            this.status = status;
+            this.code = body?.code;
+            this.fieldErrors = body?.fieldErrors || [];
+        }
+    }
+
+    async function api(path, options = {}) {
+        let res;
+        try {
+            res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+        } catch {
+            throw new ApiError(0, { message: 'Sem conexão com o servidor. Verifique se o back-end está rodando.' });
+        }
+        const body = await res.json().catch(() => null);
+        if (!res.ok) throw new ApiError(res.status, body);
+        return body;
+    }
+
+    function toast(message, type = 'success') {
+        const styles = {
+            success: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+            error: 'border-red-200 bg-red-50 text-red-800',
+            info: 'border-slate-200 bg-white text-slate-700'
+        };
+        const el = document.createElement('div');
+        el.className = `toast-enter rounded-lg border shadow-sm px-4 py-3 text-sm ${styles[type]}`;
+        el.textContent = message;
+        $('toasts').appendChild(el);
+        setTimeout(() => el.remove(), 4000);
+    }
+
+    // ---------- Alertas inline dos formulários ----------
+    const CODE_TITLES = {
+        CARD_FROZEN: 'Compra bloqueada: cartão congelado',
+        INSUFFICIENT_LIMIT: 'Compra bloqueada: limite insuficiente',
+        INVALID_TRANSACTION_DATE: 'Compra bloqueada: data inválida',
+        CARD_NOT_FOUND: 'Cartão não encontrado',
+        VALIDATION_ERROR: 'Verifique os campos',
+        MALFORMED_REQUEST: 'Requisição inválida'
+    };
+
+    function showAlert(containerId, err) {
+        const box = $(containerId);
+        const blocked = err.status === 422;
+        const title = CODE_TITLES[err.code] || (err.status ? `Erro ${err.status}` : 'Erro de conexão');
+        box.className = `rounded-lg border p-3 text-sm ${blocked ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900'} shake`;
+        box.innerHTML = `
+            <div class="flex items-start gap-2">
+                <span aria-hidden="true" class="text-base leading-5">${blocked ? '⛔' : '⚠️'}</span>
+                <div class="min-w-0">
+                    <p class="font-semibold">${esc(title)}</p>
+                    <p class="mt-0.5 break-words">${esc(err.message)}</p>
+                    ${err.code ? `<p class="mt-1 text-xs opacity-70 font-mono">${esc(err.code)}${err.status ? ' · HTTP ' + err.status : ''}</p>` : ''}
+                </div>
+                <button type="button" class="ml-auto opacity-60 hover:opacity-100" aria-label="Fechar" onclick="hideAlert('${containerId}')">✕</button>
+            </div>`;
+        box.setAttribute('role', 'alert');
+    }
+
+    function hideAlert(containerId) {
+        const box = $(containerId);
+        box.className = 'hidden';
+        box.innerHTML = '';
+    }
+
+    function showFieldErrors(form, fieldErrors) {
+        clearFieldErrors(form);
+        fieldErrors.forEach(({ field, message }) => {
+            const p = form.querySelector(`[data-error-for="${field}"]`);
+            const input = form.querySelector(`[name="${field}"]`);
+            if (p) { p.textContent = message; p.classList.remove('hidden'); }
+            if (input) input.classList.add('border-red-400', 'ring-1', 'ring-red-300');
+        });
+    }
+
+    function clearFieldErrors(form) {
+        form.querySelectorAll('[data-error-for]').forEach(p => { p.textContent = ''; p.classList.add('hidden'); });
+        form.querySelectorAll('input, select').forEach(i => i.classList.remove('border-red-400', 'ring-1', 'ring-red-300'));
+    }
+
+    function setBusy(button, busy, label) {
+        button.disabled = busy;
+        button.innerHTML = busy ? `<span class="spinner"></span> Enviando...` : label;
+    }
+
+    // ---------- Carregamento ----------
+    async function loadAll() {
+        if (state.loading) return;
+        state.loading = true;
+        $('refreshBtn').disabled = true;
+        $('refreshIcon').innerHTML = '<span class="spinner"></span>';
+        $('loadError').classList.add('hidden');
+        if (!state.cards.length) renderSkeletons();
+
+        try {
+            const cards = await api(API);
+            const statements = await Promise.all(cards.map(c => api(`${API}/${c.id}/transactions`)));
+            state.cards = cards;
+            state.transactions = statements
+                .flatMap(s => s.transactions.map(t => ({ ...t, card: s.card })))
+                .sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt) || b.id - a.id);
+            renderAll();
+        } catch (err) {
+            $('loadErrorMsg').textContent = err.message;
+            $('loadError').classList.remove('hidden');
+            if (!state.cards.length) { $('cards').innerHTML = ''; $('summary').innerHTML = ''; $('txBody').innerHTML = ''; }
+        } finally {
+            state.loading = false;
+            $('refreshBtn').disabled = false;
+            $('refreshIcon').textContent = '↻';
+        }
+    }
+
+    function renderSkeletons() {
+        const block = (h) => `<div class="animate-pulse rounded-xl border border-slate-200 bg-white p-5"><div class="h-4 w-1/2 bg-slate-200 rounded"></div><div class="mt-3 h-${h} bg-slate-100 rounded"></div></div>`;
+        $('summary').innerHTML = Array(4).fill(block(6)).join('');
+        $('cards').innerHTML = Array(4).fill(block(24)).join('');
+        $('txBody').innerHTML = `<tr><td colspan="5" class="px-5 py-8 text-center text-slate-400"><span class="spinner"></span> Carregando transações...</td></tr>`;
+    }
+
+    // ---------- Renderização ----------
+    function renderAll() {
+        renderSummary();
+        renderCards();
+        renderCardSelects();
+        renderTransactions();
+    }
+
+    function renderSummary() {
+        const c = state.cards;
+        const totalLimit = c.reduce((s, x) => s + Number(x.monthlyLimit), 0);
+        const totalSpent = c.reduce((s, x) => s + Number(x.spentThisMonth), 0);
+        const frozen = c.filter(x => x.status === 'FROZEN').length;
+        const tile = (label, value, sub = '') => `
+            <div class="rounded-xl border border-slate-200 bg-white p-4">
+                <p class="text-xs font-medium uppercase tracking-wide text-slate-500">${label}</p>
+                <p class="mt-1 text-xl font-semibold tabular-nums">${value}</p>
+                ${sub ? `<p class="text-xs text-slate-500 mt-0.5">${sub}</p>` : ''}
+            </div>`;
+        $('summary').innerHTML =
+            tile('Cartões', c.length, `${c.length - frozen} ativos`) +
+            tile('Congelados', frozen) +
+            tile('Gasto no mês', money(totalSpent), totalLimit ? `${Math.round(totalSpent / totalLimit * 100)}% do limite total` : '') +
+            tile('Disponível no mês', money(c.reduce((s, x) => s + Number(x.availableThisMonth), 0)));
+    }
+
+    function usageColor(pct) {
+        if (pct >= 90) return 'bg-red-500';
+        if (pct >= 70) return 'bg-amber-500';
+        return 'bg-emerald-500';
+    }
+
+    function renderCards() {
+        $('cardCount').textContent = state.cards.length ? `${state.cards.length} cartão(ões)` : '';
+        if (!state.cards.length) {
+            $('cards').innerHTML = `
+                <div class="md:col-span-2 rounded-xl border-2 border-dashed border-slate-300 bg-white p-10 text-center">
+                    <p class="font-medium">Nenhum cartão cadastrado</p>
+                    <p class="text-sm text-slate-500 mt-1">Crie o primeiro cartão virtual no formulário ao lado.</p>
+                </div>`;
+            return;
+        }
+        $('cards').innerHTML = state.cards.map(card => {
+            const limit = Number(card.monthlyLimit);
+            const spent = Number(card.spentThisMonth);
+            const pct = limit > 0 ? Math.min(100, (spent / limit) * 100) : 0;
+            const frozen = card.status === 'FROZEN';
+            const busy = state.togglingIds.has(card.id);
+            return `
+            <article class="rounded-xl border ${frozen ? 'border-sky-200 bg-sky-50/40' : 'border-slate-200 bg-white'} shadow-sm p-5 flex flex-col gap-4">
+                <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="font-semibold truncate" title="${esc(card.holderName)}">${esc(card.holderName)}</p>
+                        <p class="text-sm text-slate-500 truncate">${esc(card.department)} · <span class="font-mono">•••• ${esc(card.last4)}</span></p>
+                    </div>
+                    <span class="shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold
+                        ${frozen ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800'}">
+                        ${frozen ? '❄ FROZEN' : '● ACTIVE'}
+                    </span>
+                </div>
+
+                <div>
+                    <div class="flex justify-between text-sm mb-1.5">
+                        <span class="text-slate-600">Gasto <strong class="text-slate-900 tabular-nums">${money(spent)}</strong></span>
+                        <span class="text-slate-500 tabular-nums">${pct.toFixed(0)}%</span>
+                    </div>
+                    <div class="h-2.5 w-full rounded-full bg-slate-200 overflow-hidden" role="progressbar"
+                         aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct.toFixed(0)}" aria-label="Limite usado">
+                        <div class="h-full rounded-full ${frozen ? 'bg-sky-400' : usageColor(pct)} transition-all" style="width:${pct}%"></div>
+                    </div>
+                    <div class="flex justify-between text-xs mt-1.5 text-slate-500">
+                        <span>Disponível <strong class="${Number(card.availableThisMonth) === 0 ? 'text-red-600' : 'text-slate-700'} tabular-nums">${money(card.availableThisMonth)}</strong></span>
+                        <span>Limite ${money(limit)}</span>
+                    </div>
+                </div>
+
+                <div class="flex gap-2 mt-auto">
+                    <button type="button" onclick="toggleStatus(${card.id})" ${busy ? 'disabled' : ''}
+                            class="flex-1 inline-flex justify-center items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium border disabled:opacity-60
+                            ${frozen ? 'border-emerald-300 text-emerald-700 hover:bg-emerald-50' : 'border-sky-300 text-sky-700 hover:bg-sky-50'}">
+                        ${busy ? '<span class="spinner"></span>' : (frozen ? '🔓 Descongelar' : '❄ Congelar')}
+                    </button>
+                    <button type="button" onclick="selectForPurchase(${card.id})"
+                            class="flex-1 rounded-lg px-3 py-2 text-sm font-medium border border-slate-300 hover:bg-slate-50">
+                        Lançar compra
+                    </button>
+                </div>
+            </article>`;
+        }).join('');
+    }
+
+    function renderCardSelects() {
+        const sel = $('purchaseCard');
+        const previous = sel.value;
+        sel.innerHTML = state.cards.length
+            ? state.cards.map(c => `<option value="${c.id}">${esc(c.holderName)} · •••• ${esc(c.last4)}${c.status === 'FROZEN' ? ' (congelado)' : ''}</option>`).join('')
+            : '<option value="">Nenhum cartão disponível</option>';
+        if (state.cards.some(c => String(c.id) === previous)) sel.value = previous;
+        $('purchaseSubmit').disabled = !state.cards.length;
+        updatePurchaseHint();
+
+        const filter = $('txFilter');
+        const prevFilter = filter.value;
+        filter.innerHTML = '<option value="">Todos</option>' +
+            state.cards.map(c => `<option value="${c.id}">${esc(c.holderName)} · •••• ${esc(c.last4)}</option>`).join('');
+        if (state.cards.some(c => String(c.id) === prevFilter)) filter.value = prevFilter;
+
+        const depts = [...new Set(state.cards.map(c => c.department))];
+        $('departments').innerHTML = depts.map(d => `<option value="${esc(d)}">`).join('');
+    }
+
+    function updatePurchaseHint() {
+        const card = state.cards.find(c => String(c.id) === $('purchaseCard').value);
+        const hint = $('purchaseCardHint');
+        if (!card) { hint.textContent = ''; return; }
+        if (card.status === 'FROZEN') {
+            hint.innerHTML = '<span class="text-sky-700 font-medium">❄ Cartão congelado: compras serão recusadas.</span>';
+        } else {
+            hint.innerHTML = `Disponível no mês: <strong class="text-slate-700">${money(card.availableThisMonth)}</strong>`;
+        }
+    }
+
+    function renderTransactions() {
+        const filterId = $('txFilter').value;
+        const list = state.transactions.filter(t => !filterId || String(t.cardId) === filterId);
+        const shown = list.slice(0, TX_LIMIT);
+        if (!shown.length) {
+            $('txBody').innerHTML = `<tr><td colspan="5" class="px-5 py-10 text-center text-slate-500">
+                ${filterId ? 'Nenhuma transação para este cartão.' : 'Nenhuma transação registrada ainda.'}</td></tr>`;
+            $('txFooter').textContent = '';
+            return;
+        }
+        $('txBody').innerHTML = shown.map(t => `
+            <tr class="hover:bg-slate-50">
+                <td class="px-5 py-3 whitespace-nowrap text-slate-600 tabular-nums">${dtFmt.format(new Date(t.occurredAt))}</td>
+                <td class="px-5 py-3 font-medium">${esc(t.merchant)}</td>
+                <td class="px-5 py-3 whitespace-nowrap">${esc(t.card.holderName)} <span class="text-slate-400 font-mono text-xs">•••• ${esc(t.card.last4)}</span></td>
+                <td class="px-5 py-3 text-slate-600 hidden sm:table-cell">${esc(t.card.department)}</td>
+                <td class="px-5 py-3 text-right font-semibold tabular-nums whitespace-nowrap">${money(t.amount)}</td>
+            </tr>`).join('');
+        $('txFooter').textContent = list.length > TX_LIMIT
+            ? `Exibindo as ${TX_LIMIT} mais recentes de ${list.length} transações.`
+            : `${list.length} transação(ões).`;
+    }
+
+    // ---------- Ações ----------
+    async function toggleStatus(id) {
+        state.togglingIds.add(id);
+        renderCards();
+        try {
+            const updated = await api(`${API}/${id}/status/toggle`, { method: 'PATCH' });
+            toast(updated.status === 'FROZEN'
+                ? `Cartão de ${updated.holderName} congelado.`
+                : `Cartão de ${updated.holderName} reativado.`, updated.status === 'FROZEN' ? 'info' : 'success');
+            state.togglingIds.delete(id);
+            await loadAll();
+        } catch (err) {
+            toast(err.message, 'error');
+        } finally {
+            state.togglingIds.delete(id);
+            renderCards();
+        }
+    }
+
+    function selectForPurchase(id) {
+        $('purchaseCard').value = String(id);
+        updatePurchaseHint();
+        hideAlert('purchaseAlert');
+        $('purchaseForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        $('purchaseAmount').focus({ preventScroll: true });
+    }
+
+    $('purchaseForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.target;
+        const btn = $('purchaseSubmit');
+        hideAlert('purchaseAlert');
+        clearFieldErrors(form);
+
+        const cardId = $('purchaseCard').value;
+        if (!cardId) return;
+        const payload = {
+            amount: $('purchaseAmount').value === '' ? null : Number($('purchaseAmount').value),
+            merchant: $('purchaseMerchant').value
+        };
+        if ($('purchaseDate').value) payload.occurredAt = new Date($('purchaseDate').value).toISOString();
+
+        setBusy(btn, true);
+        try {
+            const tx = await api(`${API}/${cardId}/transactions`, { method: 'POST', body: JSON.stringify(payload) });
+            toast(`Compra aprovada: ${money(tx.amount)} em ${tx.merchant}.`);
+            $('purchaseAmount').value = '';
+            $('purchaseMerchant').value = '';
+            $('purchaseDate').value = '';
+            await loadAll();
+        } catch (err) {
+            showAlert('purchaseAlert', err);
+            showFieldErrors(form, err.fieldErrors);
+            if (err.status !== 422) return;
+            await loadAll(); // atualiza o saldo exibido (outro usuário pode ter gastado)
+        } finally {
+            setBusy(btn, false, 'Lançar compra');
+        }
+    });
+
+    $('cardForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.target;
+        const btn = $('cardSubmit');
+        hideAlert('cardAlert');
+        clearFieldErrors(form);
+
+        const payload = {
+            holderName: $('holderName').value,
+            department: $('department').value,
+            monthlyLimit: $('monthlyLimit').value === '' ? null : Number($('monthlyLimit').value)
+        };
+
+        setBusy(btn, true);
+        try {
+            const card = await api(API, { method: 'POST', body: JSON.stringify(payload) });
+            toast(`Cartão •••• ${card.last4} criado para ${card.holderName}.`);
+            form.reset();
+            await loadAll();
+            $('purchaseCard').value = String(card.id);
+            updatePurchaseHint();
+        } catch (err) {
+            showAlert('cardAlert', err);
+            showFieldErrors(form, err.fieldErrors);
+        } finally {
+            setBusy(btn, false, 'Criar cartão');
+        }
+    });
+
+    $('purchaseCard').addEventListener('change', () => { updatePurchaseHint(); hideAlert('purchaseAlert'); });
+    $('txFilter').addEventListener('change', renderTransactions);
+    $('refreshBtn').addEventListener('click', loadAll);
+
+    loadAll();
+</script>
 </body>
 </html>

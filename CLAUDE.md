@@ -14,6 +14,7 @@
 - **Logging:** Use Lombok `@Slf4j` in `@Service` and `@RestControllerAdvice` (`log.info` for state changes, `log.warn` for business rejections).
 - **Validation & Errors:** Validate payloads with `@Valid`. Handle exceptions centrally in `@RestControllerAdvice` returning Spring's `ProblemDetail` (RFC 7807) with clear `detail`, proper status codes (400, 404, 422), and `setProperty("errors", ...)` for field errors.
 - **Seed Data:** Include a `CommandLineRunner` seeder so the UI always starts with realistic data.
+- **Null Safety:** Guard required domain invariants (IDs, amounts, mandatory fields) against `null`, handle genuinely optional fields/filters safely without NPE, use `.orElseThrow()` when a missing entity is an error (404), and return `Optional` when absence is expected.
 
 ## Testing Standards
 - **Unit Tests:** Test rich domain entity logic directly with JUnit 5 using `@DisplayName` on classes/methods and a `@BeforeEach` `setUp()` method.

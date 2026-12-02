@@ -1,19 +1,26 @@
 # Project Architecture & Agent Rules
 
 ## Tech Stack
-- Backend: Java 21, Spring Boot 3, Maven, Spring Data JPA, H2 Database, Bean Validation, Lombok.
+- Backend: Java 21, Spring Boot 3+, Maven, Spring Data JPA, H2 Database, Bean Validation, Lombok.
 - Frontend: Single-page HTML + Vanilla JS (Fetch API) + Tailwind CSS (CDN) in `src/main/resources/static/index.html`.
 - Testing: JUnit 5, `@SpringBootTest`, and `MockMvc`.
 
-## Architectural Rules
-- Follow strict layered architecture: `controller` -> `service` -> `repository` -> `entity`.
-- Use Java `record` for all Request and Response DTOs inside `dto/`.
-- Never put business rules or repository calls inside controllers; keep all business logic in `@Service` classes.
-- Always validate request payloads with `@Valid` and handle errors centrally using a `@RestControllerAdvice` in `exception/` returning structured JSON errors with proper HTTP status codes (400, 404, 422).
-- Add a `CommandLineRunner` data seeder on startup so the UI and API always have realistic initial data ready for demonstration.
+## Domain & Architectural Standards
+- **Layers:** `controller` -> `service` -> `repository` -> `model`. Keep business rules out of controllers.
+- **Rich Domain Model:** Entities must encapsulate state transitions and invariants (e.g., `card.charge(amount)`). Never expose public setters on entities.
+- **Entity Instantiation:** Use `@NoArgsConstructor(access = AccessLevel.PROTECTED)` for JPA and expose semantic static factory methods (e.g., `Card.issue(...)`).
+- **DTOs & Mapping:** Use Java `record` for all Request/Response DTOs in `dto/`. Never return `@Entity` from controllers. Map entities via static `from(Entity)` on Response records (do not create separate Mapper classes).
+- **Money & Transactions:** Always use `BigDecimal` for monetary values. Annotate state-changing `@Service` methods with `@Transactional`.
+- **Logging:** Use Lombok `@Slf4j` in `@Service` and `@RestControllerAdvice` (`log.info` for state changes, `log.warn` for business rejections).
+- **Validation & Errors:** Validate payloads with `@Valid`. Handle exceptions centrally in `@RestControllerAdvice` returning Spring's `ProblemDetail` (RFC 7807) with clear `detail`, proper status codes (400, 404, 422), and `setProperty("errors", ...)` for field errors.
+- **Seed Data:** Include a `CommandLineRunner` seeder so the UI always starts with realistic data.
+
+## Testing Standards
+- **Unit Tests:** Test rich domain entity logic directly with JUnit 5 using `@DisplayName` on classes/methods and a `@BeforeEach` `setUp()` method.
+- **Integration Tests:** Extend an abstract `BaseIntegrationTest` configured with `@SpringBootTest`, `@AutoConfigureMockMvc`, `MockMvc`, `ObjectMapper`, and `@BeforeEach` database cleanup. Keep test data fixtures inside each specific test class, never in the base class.
 
 ## Autonomous Verification Workflow (CRITICAL)
-1. **Plan First:** Before writing code for a new feature, briefly outline the entities, endpoints, and edge cases, and wait for confirmation if requirements are ambiguous.
-2. **Test Everything:** For every backend feature implemented, write `MockMvc` integration tests covering both the happy path and validation/business rule failures.
-3. **Self-Heal:** ALWAYS run `mvn test` after making backend changes. If compilation or any test fails, inspect the terminal output and fix it autonomously before finishing your turn.
-4. **Clean UI:** Keep `index.html` clean, responsive, and user-friendly, displaying clear visual feedback for loading states, empty lists, and API error messages.
+1. **Plan First:** Outline the domain model, REST endpoints, and edge cases before writing code.
+2. **Test Everything:** Write both domain unit tests and `MockMvc` integration tests covering happy paths, validation errors (400), and business rule rejections (422).
+3. **Self-Heal:** ALWAYS run `mvn test` after backend changes and fix any compilation or test failures autonomously before concluding.
+4. **Clean UI:** Keep `index.html` clean and responsive. On failed API calls (`!res.ok`), parse the `ProblemDetail` JSON (`error.detail`) and display clear alerts.
